@@ -1,17 +1,30 @@
 # ChatSphere — Real-Time Messaging Application
 
-ChatSphere is a full-stack, real-time messaging platform built with **React + TypeScript + Vite + Tailwind CSS + React Three Fiber**, **Node.js + Express + Socket.IO + Redis**, and **Supabase (PostgreSQL, Auth, Storage, Row Level Security)**.
+ChatSphere is a full-stack, real-time messaging platform built with **React + TypeScript + Vite + Tailwind CSS**, **Python FastAPI + `python-socketio` (main backend)**, **Firebase Authentication (Email/Password + Google Sign-In)**, and **Supabase (PostgreSQL, Row Level Security, Storage)**.
 
-> Note: Legacy root Python files (`server.py`, `client.py`) are preserved untouched.
+> Note: Legacy root Python files (`server.py`, `client.py`) and the Node.js `backend/` are preserved.
+
+---
+
+## Screenshots
+
+### Login & Google Authentication
+![ChatSphere Login](docs/screenshots/login.jpg)
+
+### Responsive Dashboard (Dark & Light Mode)
+![ChatSphere Dashboard Dark and Light Mode](docs/screenshots/dashboard-themes.png)
+
+### Real-Time Messaging, Voice Notes, Reactions & Custom Themes
+![ChatSphere Real-Time Chat](docs/screenshots/chat-realtime.jpg)
 
 ---
 
 ## Architecture
 
-- **Frontend (`frontend/`)**: React 18, TypeScript, Tailwind CSS (Emerald `#059669` / Deep Emerald `#064E3B` light & dark modes), `@react-three/fiber` 3D Emerald orb, liquid-glass auth surfaces, Emoji Picker, Socket.IO Client, Axios.
-- **Python Main Backend (`backend_py/`)**: FastAPI, `python-socketio` (ASGI + Redis manager), Pydantic v2, Supabase Python SDK, Uvicorn on port `4000`.
+- **Frontend (`frontend/`)**: React 18, TypeScript, Tailwind CSS (Emerald `#059669` / Deep Emerald `#064E3B` light & dark modes), liquid-glass auth surfaces, Firebase Auth + Google Sign-In, Contact Sync & Search, Voice Notes (`MediaRecorder`), Emoji Picker, Socket.IO Client, Axios.
+- **Python Main Backend (`backend_py/`)**: FastAPI, `python-socketio` (ASGI + Redis manager), Pydantic v2, Firebase ID Token verification, Supabase Python SDK, Uvicorn on port `4000`.
 - **Node.js Backend (`backend/`, preserved)**: Express, TypeScript, Zod, Helmet, Socket.IO with `@socket.io/redis-adapter`.
-- **Database & Auth (`supabase/`)**: PostgreSQL schema with foreign keys, full-text & pagination indexes, strict RLS policies, `handle_new_auth_user` trigger, and `avatars` / `chat-attachments` Storage buckets.
+- **Database & Storage (`supabase/`)**: PostgreSQL schema (`profiles`, `user_contacts`, `conversations`, `conversation_members`, `messages`, `message_receipts`, `attachments`, `message_reactions`, `blocked_users`, `user_reports`, `audit_logs`), strict RLS policies, and `avatars` / `chat-attachments` Storage buckets.
 - **DevOps**: Dockerfiles, `docker-compose.yml`, Postman collection (`postman/ChatSphere.postman_collection.json`), GitHub Actions CI/CD (`.github/workflows/ci-cd.yml`), and k6/Locust load tests (`load-tests/`).
 
 ---
