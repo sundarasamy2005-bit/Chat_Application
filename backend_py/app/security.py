@@ -57,7 +57,11 @@ def validate_uploaded_file(
     ext = filename.rsplit(".", 1)[-1].lower() if "." in filename else ""
     if ext in BLOCKED_EXTENSIONS:
         return False, f"Executable or script file (.{ext}) is forbidden."
-    if not (content_type.startswith("image/") or content_type in ALLOWED_MIME_TYPES):
+    if not (
+        content_type.startswith("image/")
+        or content_type.startswith("audio/")
+        or content_type in ALLOWED_MIME_TYPES
+    ):
         return False, f"Unsupported file type: {content_type}"
     if size <= 0 or size > max_bytes:
         return False, f"File size must be between 1 byte and {max_bytes} bytes."

@@ -5,19 +5,23 @@ import {
   CheckCheck,
   Edit2,
   Forward,
-  Info,
+  MessageSquareCode,
+  Mic,
+  MoreVertical,
+  Palette,
   Paperclip,
   Reply,
   Search,
   Send,
   Smile,
+  Sparkles,
+  Square,
   Trash2,
   X,
   FileText,
 } from 'lucide-react';
 import EmojiPicker, { type EmojiClickData } from 'emoji-picker-react';
 import type { Conversation, Message } from '../../types';
-import { EmeraldSphere3D } from '../three/EmeraldSphere3D';
 
 const BLOCKED_EXTENSIONS = new Set([
   'exe',
@@ -39,6 +43,7 @@ interface ChatWindowProps {
   messages: Message[];
   currentUserId: string;
   onlineUsers: Set<string>;
+  lastSeenMap?: Record<string, string>;
   typingUsers: string[];
   onBackMobile?: () => void;
   onToggleRightSidebar: () => void;
@@ -53,6 +58,7 @@ interface ChatWindowProps {
   onForwardMessage: (message: Message) => void;
   onTyping: (isTyping: boolean) => void;
   onSearchMessages: (q: string) => Promise<Message[]>;
+  onClearChat?: () => void;
 }
 
 export const ChatWindow: React.FC<ChatWindowProps> = ({
@@ -60,6 +66,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
   messages,
   currentUserId,
   onlineUsers,
+  lastSeenMap = {},
   typingUsers,
   onBackMobile,
   onToggleRightSidebar,
@@ -70,6 +77,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
   onForwardMessage,
   onTyping,
   onSearchMessages,
+  onClearChat,
 }) => {
   const [text, setText] = useState('');
   const [showEmoji, setShowEmoji] = useState(false);
@@ -80,10 +88,25 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [searchResults, setSearchResults] = useState<Message[] | null>(null);
+  const [recording, setRecording] = useState(false);
+  const [recordingSeconds, setRecordingSeconds] = useState(0);
+  const [voicePreviewUrl, setVoicePreviewUrl] = useState<string | null>(null);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [bgTheme, setBgTheme] = useState<'default' | 'aurora' | 'grid'>(() => {
+    const saved = typeof window !== 'undefined' ? window.localStorage.getItem('chatsphere-bg-theme') : null;
+    return saved === 'aurora' || saved === 'grid' ? saved : 'default';
+  });
+  const [chatTheme, setChatTheme] = useState<'emerald' | 'blue' | 'violet'>(() => {
+    const saved = typeof window !== 'undefined' ? window.localStorage.getItem('chatsphere-chat-theme') : null;
+    return saved === 'blue' || saved === 'violet' ? saved : 'emerald';
+  });
 
   const bottomRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const typingTimeoutRef = useRef<number | null>(null);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const audioChunksRef = useRef<Blob[]>([]);
+  const recordingTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -91,11 +114,11 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
 
   if (!conversation) {
     return (
-      <div className="relative flex flex-1 flex-col items-center justify-center overflow-hidden bg-slate-50/70 p-8 text-center emerald-aurora dark:bg-slate-950">
-        <div className="h-56 w-56">
-          <EmeraldSphere3D className="h-full w-full" />
+      <div className="relative flex flex-1 flex-col items-center justify-center overflow-hidden bg-slate-50/70 p-8 text-center dark:bg-slate-950">
+        <div className="mb-4 flex h-16 w-16 items-center justify-center rounded-3xl bg-gradient-to-br from-emerald-600 to-emerald-900 text-white shadow-lg shadow-emerald-600/20">
+          <MessageSquareCode className="h-8 w-8" />
         </div>
-        <h2 className="mt-2 text-2xl font-bold text-charcoal dark:text-white">
+        <h2 className="text-2xl font-bold text-charcoal dark:text-white">
           Welcome to ChatSphere
         </h2>
         <p className="mt-2 max-w-sm text-sm text-charcoal-muted dark:text-slate-400">
@@ -114,6 +137,15 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
     ? conversation.name || 'Untitled Group'
     : otherMember?.profile?.full_name || otherMember?.profile?.username || 'Direct Message';
   const isOtherOnline = otherMember ? onlineUsers.has(otherMember.user_id) : false;
+  const lastSeenIso = otherMember
+    ? lastSeenMap[otherMember.user_id] || otherMember.profile?.last_seen_at
+    : null;
+  const lastSeenText = lastSeenIso
+    ? `Offline • Last seen ${new Date(lastSeenIso).toLocaleTimeString([], {
+        hour: '2-digit',
+        minute: '2-digit',
+      })}`
+    : 'Offline';
 
   const handleTextChange = (val: string) => {
     setText(val);
@@ -138,6 +170,49 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
     setSelectedFile(file);
   };
 
+  const clearVoicePreview = () => {
+    if (voicePreviewUrl) URL.revokeObjectURL(voicePreviewUrl);
+    setVoicePreviewUrl(null);
+    setSelectedFile(null);
+  };
+
+  const toggleVoiceRecording = async () => {
+    if (recording && mediaRecorderRef.current) {
+      mediaRecorderRef.current.stop();
+      setRecording(false);
+      if (recordingTimerRef.current) {
+        window.clearInterval(recordingTimerRef.current);
+        recordingTimerRef.current = null;
+      }
+      return;
+    }
+    try {
+      clearVoicePreview();
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const recorder = new MediaRecorder(stream);
+      audioChunksRef.current = [];
+      recorder.ondataavailable = (e) => {
+        if (e.data.size > 0) audioChunksRef.current.push(e.data);
+      };
+      recorder.onstop = () => {
+        stream.getTracks().forEach((t) => t.stop());
+        const blob = new Blob(audioChunksRef.current, { type: 'audio/webm' });
+        const voiceFile = new File([blob], `voice-${Date.now()}.webm`, { type: 'audio/webm' });
+        setSelectedFile(voiceFile);
+        setVoicePreviewUrl(URL.createObjectURL(blob));
+      };
+      mediaRecorderRef.current = recorder;
+      recorder.start();
+      setRecordingSeconds(0);
+      setRecording(true);
+      recordingTimerRef.current = window.setInterval(() => {
+        setRecordingSeconds((s) => s + 1);
+      }, 1000);
+    } catch {
+      setFileError('Microphone permission denied or unavailable.');
+    }
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (editingMsg) {
@@ -157,7 +232,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
     });
     setText('');
     setReplyTo(null);
-    setSelectedFile(null);
+    clearVoicePreview();
     setShowEmoji(false);
   };
 
@@ -173,10 +248,36 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
 
   const displayedMessages = searchResults ?? messages;
 
+  const bgThemeClass =
+    bgTheme === 'aurora'
+      ? 'emerald-aurora bg-slate-50/70 dark:bg-slate-950'
+      : bgTheme === 'grid'
+        ? 'bg-[radial-gradient(#05966922_1px,transparent_1px)] [background-size:18px_18px] bg-slate-50 dark:bg-slate-950'
+        : 'bg-slate-50/50 dark:bg-slate-950';
+
+  const bubbleMineClass =
+    chatTheme === 'blue'
+      ? 'bg-sky-600 text-white'
+      : chatTheme === 'violet'
+        ? 'bg-violet-600 text-white'
+        : 'bg-emerald-600 text-white';
+
+  const cycleBgTheme = () => {
+    const next = bgTheme === 'default' ? 'aurora' : bgTheme === 'aurora' ? 'grid' : 'default';
+    setBgTheme(next);
+    window.localStorage.setItem('chatsphere-bg-theme', next);
+  };
+
+  const cycleChatTheme = () => {
+    const next = chatTheme === 'emerald' ? 'blue' : chatTheme === 'blue' ? 'violet' : 'emerald';
+    setChatTheme(next);
+    window.localStorage.setItem('chatsphere-chat-theme', next);
+  };
+
   return (
-    <section className="flex h-full flex-1 flex-col bg-slate-50/50 dark:bg-slate-950">
+    <section className={`flex h-full w-full min-w-0 max-w-full flex-1 flex-col overflow-x-hidden ${bgThemeClass}`}>
       {/* Header */}
-      <header className="flex items-center justify-between border-b border-slate-200 bg-white px-4 py-3 dark:border-slate-800 dark:bg-slate-900">
+      <header className="relative flex w-full min-w-0 items-center justify-between gap-2 border-b border-slate-200 bg-white px-3 py-3 sm:px-4 dark:border-slate-800 dark:bg-slate-900">
         <div className="flex items-center gap-3 min-w-0">
           {onBackMobile && (
             <button
@@ -188,28 +289,35 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
               <ArrowLeft className="h-5 w-5" />
             </button>
           )}
-          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-emerald-600 to-emerald-900 text-sm font-bold text-white">
-            {title.slice(0, 2).toUpperCase()}
-          </div>
-          <div className="min-w-0">
-            <h2 className="truncate text-sm font-bold text-charcoal dark:text-white">{title}</h2>
-            <p className="text-xs text-charcoal-muted dark:text-slate-400">
-              {typingUsers.length > 0 ? (
-                <span className="font-medium text-emerald-600 dark:text-emerald-400">
-                  {typingUsers.join(', ')} typing...
-                </span>
-              ) : isGroup ? (
-                `${conversation.members?.length ?? 0} members`
-              ) : isOtherOnline ? (
-                <span className="text-emerald-600 dark:text-emerald-400">Online</span>
-              ) : (
-                'Offline'
-              )}
-            </p>
-          </div>
+          <button
+            type="button"
+            onClick={onToggleRightSidebar}
+            title="Open Conversation Details"
+            className="flex items-center gap-3 min-w-0 rounded-xl p-1 text-left transition hover:bg-slate-100 dark:hover:bg-slate-800"
+          >
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-emerald-600 to-emerald-900 text-sm font-bold text-white">
+              {title.slice(0, 2).toUpperCase()}
+            </div>
+            <div className="min-w-0">
+              <h2 className="truncate text-sm font-bold text-charcoal dark:text-white">{title}</h2>
+              <p className="text-xs text-charcoal-muted dark:text-slate-400">
+                {typingUsers.length > 0 ? (
+                  <span className="font-medium text-emerald-600 dark:text-emerald-400">
+                    {typingUsers.join(', ')} typing...
+                  </span>
+                ) : isGroup ? (
+                  `${conversation.members?.length ?? 0} members`
+                ) : isOtherOnline ? (
+                  <span className="text-emerald-600 dark:text-emerald-400">Online</span>
+                ) : (
+                  lastSeenText
+                )}
+              </p>
+            </div>
+          </button>
         </div>
 
-        <div className="flex items-center gap-1.5">
+        <div className="relative flex items-center gap-1.5">
           <button
             type="button"
             onClick={() => {
@@ -223,12 +331,54 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
           </button>
           <button
             type="button"
-            onClick={onToggleRightSidebar}
-            aria-label="Conversation info"
+            onClick={() => setMenuOpen((p) => !p)}
+            aria-label="Chat menu"
             className="rounded-xl p-2 text-charcoal-muted hover:bg-slate-100 hover:text-charcoal dark:hover:bg-slate-800 dark:hover:text-white"
           >
-            <Info className="h-4 w-4" />
+            <MoreVertical className="h-4 w-4" />
           </button>
+
+          {menuOpen && (
+            <div className="liquid-glass absolute right-0 top-11 z-40 w-52 rounded-2xl p-1.5 shadow-xl">
+              <button
+                type="button"
+                onClick={() => {
+                  onClearChat?.();
+                  setMenuOpen(false);
+                }}
+                className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-semibold text-red-600 transition hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-950/40"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                Clear Cache / Chat
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  cycleBgTheme();
+                }}
+                className="flex w-full items-center justify-between rounded-xl px-3 py-2 text-left text-xs font-semibold text-charcoal transition hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800"
+              >
+                <span className="flex items-center gap-2.5">
+                  <Sparkles className="h-3.5 w-3.5 text-emerald-600" />
+                  Background Theme
+                </span>
+                <span className="text-[10px] capitalize text-charcoal-muted">{bgTheme}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  cycleChatTheme();
+                }}
+                className="flex w-full items-center justify-between rounded-xl px-3 py-2 text-left text-xs font-semibold text-charcoal transition hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800"
+              >
+                <span className="flex items-center gap-2.5">
+                  <Palette className="h-3.5 w-3.5 text-emerald-600" />
+                  Chat Theme
+                </span>
+                <span className="text-[10px] capitalize text-charcoal-muted">{chatTheme}</span>
+              </button>
+            </div>
+          )}
         </div>
       </header>
 
@@ -291,7 +441,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
                 <div
                   className={`rounded-2xl px-4 py-2.5 text-sm shadow-sm ${
                     isMine
-                      ? 'rounded-br-sm bg-emerald-600 text-white'
+                      ? `rounded-br-sm ${bubbleMineClass}`
                       : 'rounded-bl-sm border border-slate-200 bg-white text-charcoal dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100'
                   }`}
                 >
@@ -329,6 +479,13 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
                               className="max-h-60 rounded-xl object-cover"
                             />
                           </a>
+                        ) : att.file_type.startsWith('audio/') ? (
+                          <audio
+                            key={att.id}
+                            controls
+                            src={att.public_url || ''}
+                            className="mb-2 max-w-full"
+                          />
                         ) : (
                           <a
                             key={att.id}
@@ -450,10 +607,11 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
       </div>
 
       {/* Composer */}
-      <div className="relative border-t border-slate-200 bg-white p-3 dark:border-slate-800 dark:bg-slate-900">
+      <div className="relative w-full min-w-0 border-t border-slate-200 bg-white px-2.5 py-2.5 pb-[max(0.625rem,env(safe-area-inset-bottom))] sm:p-3 dark:border-slate-800 dark:bg-slate-900">
         {showEmoji && (
-          <div className="absolute bottom-20 left-4 z-30">
+          <div className="absolute bottom-20 left-2 z-30 max-w-[calc(100vw-1rem)] overflow-hidden rounded-2xl shadow-xl sm:left-4">
             <EmojiPicker
+              width="100%"
               onEmojiClick={(emojiData: EmojiClickData) =>
                 setText((prev) => prev + emojiData.emoji)
               }
@@ -461,7 +619,62 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
           </div>
         )}
 
-        {(replyTo || editingMsg || selectedFile || fileError) && (
+        {recording && (
+          <div className="mb-2 flex items-center justify-between rounded-xl border border-red-300/60 bg-red-50 px-3 py-2 text-xs dark:border-red-500/30 dark:bg-red-950/40">
+            <div className="flex items-center gap-2 font-semibold text-red-600 dark:text-red-300">
+              <span className="h-2.5 w-2.5 animate-pulse rounded-full bg-red-500" />
+              Recording voice... {Math.floor(recordingSeconds / 60)}:
+              {String(recordingSeconds % 60).padStart(2, '0')}
+            </div>
+            <button
+              type="button"
+              onClick={toggleVoiceRecording}
+              className="rounded-lg bg-red-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-red-700"
+            >
+              Stop
+            </button>
+          </div>
+        )}
+
+        {voicePreviewUrl && selectedFile && !recording && (
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-300/60 bg-emerald-50/70 px-3 py-2 dark:border-emerald-700/50 dark:bg-emerald-950/40">
+            <audio controls src={voicePreviewUrl} className="h-8 max-w-xs" />
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={clearVoicePreview}
+                className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-white px-2.5 py-1 text-xs font-semibold text-red-600 hover:bg-red-50 dark:border-red-800 dark:bg-slate-900 dark:text-red-400"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                Delete
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  try {
+                    setFileError(null);
+                    await onSendMessage({
+                      content: text.trim() || 'Voice message',
+                      replyToId: replyTo?.id ?? null,
+                      file: selectedFile,
+                    });
+                    setText('');
+                    setReplyTo(null);
+                    clearVoicePreview();
+                  } catch {
+                    setFileError('Failed to send voice message. Ensure migration 005 ran in Supabase.');
+                  }
+                }}
+                className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-3 py-1 text-xs font-semibold text-white hover:bg-emerald-700"
+              >
+                <Send className="h-3.5 w-3.5" />
+                Send Voice
+              </button>
+            </div>
+          </div>
+        )}
+
+        {(replyTo || editingMsg || (selectedFile && !voicePreviewUrl) || fileError) && (
           <div className="mb-2 flex items-center justify-between rounded-xl bg-slate-100 px-3 py-1.5 text-xs dark:bg-slate-800">
             <span className="truncate font-medium text-charcoal dark:text-slate-200">
               {fileError ? (
@@ -489,12 +702,12 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
           </div>
         )}
 
-        <form onSubmit={handleSubmit} className="flex items-center gap-2">
+        <form onSubmit={handleSubmit} className="flex w-full min-w-0 items-center gap-1.5 sm:gap-2">
           <button
             type="button"
             onClick={() => setShowEmoji((p) => !p)}
             aria-label="Emoji picker"
-            className="rounded-xl p-2.5 text-charcoal-muted hover:bg-slate-100 hover:text-emerald-600 dark:hover:bg-slate-800"
+            className="shrink-0 rounded-xl p-2 text-charcoal-muted hover:bg-slate-100 hover:text-emerald-600 sm:p-2.5 dark:hover:bg-slate-800"
           >
             <Smile className="h-5 w-5" />
           </button>
@@ -510,9 +723,22 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
             type="button"
             onClick={() => fileInputRef.current?.click()}
             aria-label="Attach file"
-            className="rounded-xl p-2.5 text-charcoal-muted hover:bg-slate-100 hover:text-emerald-600 dark:hover:bg-slate-800"
+            className="shrink-0 rounded-xl p-2 text-charcoal-muted hover:bg-slate-100 hover:text-emerald-600 sm:p-2.5 dark:hover:bg-slate-800"
           >
             <Paperclip className="h-5 w-5" />
+          </button>
+
+          <button
+            type="button"
+            onClick={toggleVoiceRecording}
+            aria-label={recording ? 'Stop voice recording' : 'Record voice message'}
+            className={`shrink-0 rounded-xl p-2 transition sm:p-2.5 ${
+              recording
+                ? 'bg-red-500 text-white animate-pulse'
+                : 'text-charcoal-muted hover:bg-slate-100 hover:text-emerald-600 dark:hover:bg-slate-800'
+            }`}
+          >
+            {recording ? <Square className="h-4 w-4" /> : <Mic className="h-5 w-5" />}
           </button>
 
           <input
@@ -520,13 +746,13 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
             value={text}
             onChange={(e) => handleTextChange(e.target.value)}
             placeholder="Write a message..."
-            className="flex-1 rounded-2xl border border-slate-200 bg-slate-50 px-4 py-2.5 text-sm text-charcoal outline-none transition focus:border-emerald-600 focus:bg-white dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+            className="min-w-0 flex-1 rounded-2xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-charcoal outline-none transition focus:border-emerald-600 focus:bg-white sm:px-4 sm:py-2.5 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
           />
 
           <button
             type="submit"
             aria-label="Send message"
-            className="flex h-10 w-10 items-center justify-center rounded-2xl bg-emerald-600 text-white shadow-md shadow-emerald-600/25 transition hover:bg-emerald-700"
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-2xl bg-emerald-600 text-white shadow-md shadow-emerald-600/25 transition hover:bg-emerald-700 sm:h-10 sm:w-10"
           >
             <Send className="h-4 w-4" />
           </button>

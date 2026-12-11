@@ -8,18 +8,21 @@ interface SocketContextValue {
   socket: Socket | null;
   connected: boolean;
   onlineUsers: Set<string>;
+  lastSeenMap: Record<string, string>;
 }
 
 const SocketContext = createContext<SocketContextValue>({
   socket: null,
   connected: false,
   onlineUsers: new Set(),
+  lastSeenMap: {},
 });
 
 export const SocketProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const { user, getAccessToken } = useAuth();
   const [connected, setConnected] = useState(false);
   const [onlineUsers, setOnlineUsers] = useState<Set<string>>(new Set());
+  const [lastSeenMap, setLastSeenMap] = useState<Record<string, string>>({});
   const socketRef = useRef<Socket | null>(null);
 
   useEffect(() => {
@@ -56,12 +59,15 @@ export const SocketProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       s.on('presence:online', ({ userId }: { userId: string }) => {
         setOnlineUsers((prev) => new Set(prev).add(userId));
       });
-      s.on('presence:offline', ({ userId }: { userId: string }) => {
+      s.on('presence:offline', ({ userId, last_seen_at }: { userId: string; last_seen_at?: string }) => {
         setOnlineUsers((prev) => {
           const next = new Set(prev);
           next.delete(userId);
           return next;
         });
+        if (last_seen_at) {
+          setLastSeenMap((prev) => ({ ...prev, [userId]: last_seen_at }));
+        }
       });
     }
 
@@ -78,7 +84,7 @@ export const SocketProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   }, [user, getAccessToken]);
 
   return (
-    <SocketContext.Provider value={{ socket: socketRef.current, connected, onlineUsers }}>
+    <SocketContext.Provider value={{ socket: socketRef.current, connected, onlineUsers, lastSeenMap }}>
       {children}
     </SocketContext.Provider>
   );

@@ -7,10 +7,23 @@ export interface Profile {
   username: string;
   full_name: string;
   email: string;
+  phone?: string | null;
   avatar_url: string | null;
   bio: string | null;
+  last_seen_at?: string | null;
   created_at: string;
   updated_at: string;
+}
+
+export interface UserContact {
+  id: string;
+  owner_id: string;
+  contact_name: string;
+  phone_number: string;
+  email: string;
+  matched_user_id: string | null;
+  matched_profile?: Profile | null;
+  created_at: string;
 }
 
 export interface ConversationMember {

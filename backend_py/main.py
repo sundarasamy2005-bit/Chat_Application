@@ -8,6 +8,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.config import get_settings
 from app.routes import (
     auth_router,
+    contacts_router,
     conversations_router,
     health_router,
     messages_router,
@@ -44,6 +45,7 @@ fastapi_app.include_router(auth_router)
 fastapi_app.include_router(users_router)
 fastapi_app.include_router(conversations_router)
 fastapi_app.include_router(messages_router)
+fastapi_app.include_router(contacts_router)
 
 sio = create_socketio_server()
 app = socketio.ASGIApp(sio, other_asgi_app=fastapi_app)

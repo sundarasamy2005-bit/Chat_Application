@@ -7,7 +7,18 @@ from pydantic import BaseModel, Field
 class UpdateProfileRequest(BaseModel):
     full_name: str | None = Field(default=None, min_length=1, max_length=100)
     bio: str | None = Field(default=None, max_length=300)
+    phone: str | None = Field(default=None, max_length=30)
     username: str | None = Field(default=None, pattern=r"^[a-z0-9_]{3,24}$")
+
+
+class ContactItem(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+    phone: str = Field(default="", max_length=40)
+    email: str = Field(default="", max_length=160)
+
+
+class SyncContactsRequest(BaseModel):
+    contacts: list[ContactItem] = Field(min_length=1, max_length=2000)
 
 
 class SyncProfileRequest(BaseModel):

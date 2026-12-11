@@ -44,6 +44,16 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
   const otherMember = !isGroup
     ? conversation.members?.find((m) => m.user_id !== currentUserId)
     : null;
+  const isOtherOnline = otherMember ? onlineUsers.has(otherMember.user_id) : false;
+  const lastSeenIso = otherMember?.profile?.last_seen_at;
+  const statusText = isOtherOnline
+    ? 'Online'
+    : lastSeenIso
+      ? `Offline • Last seen ${new Date(lastSeenIso).toLocaleTimeString([], {
+          hour: '2-digit',
+          minute: '2-digit',
+        })}`
+      : 'Offline';
 
   const { media, docs } = useMemo(() => {
     const allAttachments = messages.flatMap((m) => m.attachments || []);
@@ -106,7 +116,7 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
   };
 
   return (
-    <aside className="flex h-full w-full flex-col border-l border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900 lg:w-80">
+    <aside className="relative z-20 flex h-full w-full shrink-0 flex-col border-l border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900 lg:w-80">
       <div className="flex items-center justify-between border-b border-slate-200 px-4 py-3.5 dark:border-slate-800">
         <h3 className="text-sm font-bold text-charcoal dark:text-white">Conversation Details</h3>
         <button
@@ -193,7 +203,7 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
               <p className="mt-0.5 text-xs text-charcoal-muted dark:text-slate-400">
                 {isGroup
                   ? `${conversation.members?.length ?? 0} members`
-                  : `@${otherMember?.profile?.username || 'user'}`}
+                  : `@${otherMember?.profile?.username || 'user'} • ${statusText}`}
               </p>
             </div>
 

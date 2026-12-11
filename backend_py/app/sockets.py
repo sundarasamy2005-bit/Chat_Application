@@ -82,7 +82,14 @@ def create_socketio_server() -> socketio.AsyncServer:
         next_count = online_counts.get(user_id, 1) - 1
         if next_count <= 0:
             online_counts.pop(user_id, None)
-            await sio.emit("presence:offline", {"userId": user_id})
+            now = datetime.now(UTC).isoformat()
+            try:
+                get_supabase_admin().table("profiles").update({"last_seen_at": now}).eq(
+                    "id", user_id
+                ).execute()
+            except Exception:
+                pass
+            await sio.emit("presence:offline", {"userId": user_id, "last_seen_at": now})
         else:
             online_counts[user_id] = next_count
 

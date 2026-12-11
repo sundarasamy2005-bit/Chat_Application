@@ -9,11 +9,12 @@ import { ChatWindow } from '../components/chat/ChatWindow';
 import { RightSidebar } from '../components/chat/RightSidebar';
 import { NewConversationModal } from '../components/chat/NewConversationModal';
 import { ProfileModal } from '../components/chat/ProfileModal';
+import { AndroidPermissionsModal } from '../components/chat/AndroidPermissionsModal';
 
 export const ChatDashboardPage: React.FC = () => {
   const { user, profile, signOut } = useAuth();
   const currentUserId = profile?.id || user?.uid || '';
-  const { socket, connected, onlineUsers } = useSocket();
+  const { socket, connected, onlineUsers, lastSeenMap } = useSocket();
 
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [activeId, setActiveId] = useState<string | null>(null);
@@ -21,7 +22,14 @@ export const ChatDashboardPage: React.FC = () => {
   const [typingMap, setTypingMap] = useState<Record<string, string[]>>({});
   const [showRightSidebar, setShowRightSidebar] = useState(false);
   const [showNewChat, setShowNewChat] = useState(false);
-  const [showProfile, setShowProfile] = useState(false);
+  const [showSettings, setShowSettings] = useState(false);
+  const [settingsTab, setSettingsTab] = useState<'menu' | 'profile' | 'contacts'>('menu');
+  const [showAndroidPermissions, setShowAndroidPermissions] = useState(() => {
+    if (typeof window === 'undefined') return false;
+    const isAndroid = /Android/i.test(navigator.userAgent);
+    const done = window.localStorage.getItem('chatsphere-android-permissions-done') === 'true';
+    return isAndroid && !done;
+  });
 
   const fetchConversations = useCallback(async () => {
     try {
@@ -226,9 +234,26 @@ export const ChatDashboardPage: React.FC = () => {
     socket.emit(isTyping ? 'typing:start' : 'typing:stop', { conversationId: activeId });
   };
 
+  const handleStartDirectChat = async (targetUserId: string) => {
+    const { data } = await api.post<{ conversation: { id: string } }>('/conversations', {
+      conversation_type: 'direct',
+      memberIds: [targetUserId],
+    });
+    await fetchConversations();
+    setActiveId(data.conversation.id);
+  };
+
+  const handleStartContactChat = async (contactId: string) => {
+    const { data } = await api.post<{ conversation: { id: string } }>(
+      `/contacts/${contactId}/chat`
+    );
+    await fetchConversations();
+    setActiveId(data.conversation.id);
+  };
+
   return (
-    <div className="flex h-screen w-full overflow-hidden bg-white dark:bg-slate-950">
-      <div className={`${activeId ? 'hidden md:flex' : 'flex w-full md:w-auto'} h-full`}>
+    <div className="flex h-[100dvh] w-full max-w-full overflow-hidden bg-white dark:bg-slate-950">
+      <div className={`${activeId ? 'hidden md:flex' : 'flex w-full md:w-auto'} h-full min-w-0 shrink-0`}>
         <LeftSidebar
           conversations={conversations}
           activeConversationId={activeId}
@@ -237,18 +262,36 @@ export const ChatDashboardPage: React.FC = () => {
           onlineUsers={onlineUsers}
           socketConnected={connected}
           onSelectConversation={(id) => setActiveId(id)}
+          onStartDirectChat={handleStartDirectChat}
+          onStartContactChat={handleStartContactChat}
           onOpenNewChat={() => setShowNewChat(true)}
-          onOpenProfile={() => setShowProfile(true)}
+          onOpenSyncContacts={() => {
+            setSettingsTab('contacts');
+            setShowSettings(true);
+          }}
+          onOpenProfile={() => {
+            setSettingsTab('profile');
+            setShowSettings(true);
+          }}
+          onOpenSettings={() => {
+            setSettingsTab('menu');
+            setShowSettings(true);
+          }}
           onSignOut={signOut}
         />
       </div>
 
-      <main className={`${activeId ? 'flex' : 'hidden md:flex'} h-full flex-1 min-w-0`}>
+      <main
+        className={`${
+          activeId ? (showRightSidebar ? 'hidden lg:flex' : 'flex') : 'hidden md:flex'
+        } h-full flex-1 min-w-0`}
+      >
         <ChatWindow
           conversation={activeConversation}
           messages={messages}
           currentUserId={currentUserId}
           onlineUsers={onlineUsers}
+          lastSeenMap={lastSeenMap}
           typingUsers={activeId ? typingMap[activeId] || [] : []}
           onBackMobile={() => setActiveId(null)}
           onToggleRightSidebar={() => setShowRightSidebar((p) => !p)}
@@ -259,6 +302,7 @@ export const ChatDashboardPage: React.FC = () => {
           onForwardMessage={handleForwardMessage}
           onTyping={handleTyping}
           onSearchMessages={handleSearchMessages}
+          onClearChat={() => setMessages([])}
         />
       </main>
 
@@ -282,7 +326,16 @@ export const ChatDashboardPage: React.FC = () => {
         }}
       />
 
-      <ProfileModal open={showProfile} onClose={() => setShowProfile(false)} />
+      <ProfileModal
+        open={showSettings}
+        initialTab={settingsTab}
+        onClose={() => setShowSettings(false)}
+      />
+
+      <AndroidPermissionsModal
+        open={showAndroidPermissions}
+        onComplete={() => setShowAndroidPermissions(false)}
+      />
     </div>
   );
 };

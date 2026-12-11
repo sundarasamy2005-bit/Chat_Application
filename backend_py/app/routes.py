@@ -13,6 +13,7 @@ from app.schemas import (
     ReactionRequest,
     ReportUserRequest,
     SendMessageRequest,
+    SyncContactsRequest,
     SyncProfileRequest,
     UpdateConversationRequest,
     UpdateProfileRequest,
@@ -39,6 +40,7 @@ auth_router = APIRouter(prefix="/api/auth", tags=["Auth"])
 users_router = APIRouter(prefix="/api/users", tags=["Users"])
 conversations_router = APIRouter(prefix="/api/conversations", tags=["Conversations"])
 messages_router = APIRouter(prefix="/api/messages", tags=["Messages"])
+contacts_router = APIRouter(prefix="/api/contacts", tags=["Contacts"])
 
 
 @health_router.get("")
@@ -160,6 +162,8 @@ async def update_my_profile(
         updates["full_name"] = sanitize_text(body.full_name)
     if body.bio is not None:
         updates["bio"] = sanitize_text(body.bio)
+    if body.phone is not None:
+        updates["phone"] = re.sub(r"[^0-9+]", "", body.phone.strip())
     if body.username is not None:
         updates["username"] = body.username
 
@@ -439,6 +443,20 @@ async def get_message_history(
     )
     hidden_ids = {row["message_id"] for row in (hidden_res.data or [])}
     visible = [m for m in reversed(rows) if m["id"] not in hidden_ids]
+
+    for msg in visible:
+        for att in msg.get("attachments") or []:
+            storage_path = att.get("storage_path")
+            if storage_path and not att.get("public_url"):
+                try:
+                    signed = client.storage.from_("chat-attachments").create_signed_url(
+                        storage_path, 86400
+                    )
+                    if isinstance(signed, dict):
+                        att["public_url"] = signed.get("signedURL") or signed.get("signedUrl")
+                except Exception:
+                    att["public_url"] = None
+
     return {"messages": visible}
 
 
@@ -508,14 +526,15 @@ async def upload_attachment(
         raise HTTPException(status_code=400, detail=reason or "Invalid file")
 
     safe_name = re.sub(r"[^a-zA-Z0-9._-]", "_", file.filename or "file")
+    clean_mime = (file.content_type or "application/octet-stream").split(";")[0].strip()
     storage_path = f"{conversation_id}/{user.id}/{int(time.time() * 1000)}-{safe_name}"
     client = get_supabase_admin()
     client.storage.from_("chat-attachments").upload(
-        storage_path, raw, {"content-type": file.content_type}
+        storage_path, raw, {"content-type": clean_mime}
     )
     signed = client.storage.from_("chat-attachments").create_signed_url(storage_path, 86400)
 
-    is_image = (file.content_type or "").startswith("image/")
+    is_image = clean_mime.startswith("image/")
     msg = create_message_record(
         conversation_id=conversation_id,
         sender_id=user.id,
@@ -531,7 +550,7 @@ async def upload_attachment(
                 "message_id": msg["id"],
                 "storage_path": storage_path,
                 "file_name": file.filename or safe_name,
-                "file_type": file.content_type or "application/octet-stream",
+                "file_type": clean_mime,
                 "file_size": len(raw),
             }
         )
@@ -539,7 +558,11 @@ async def upload_attachment(
         .single()
         .execute()
     ).data
-    att["public_url"] = signed.get("signedURL") if isinstance(signed, dict) else None
+    att["public_url"] = (
+        (signed.get("signedURL") or signed.get("signedUrl"))
+        if isinstance(signed, dict)
+        else None
+    )
     msg["attachments"] = [att]
     return {"message": msg}
 
@@ -670,3 +693,205 @@ async def mark_conversation_read(
         client.table("message_receipts").upsert(rows, on_conflict="message_id,user_id").execute()
 
     return {"markedRead": len(msgs)}
+
+
+# ---------------- Contacts ----------------
+
+
+@contacts_router.get("")
+@contacts_router.get("/")
+async def list_contacts(user: Any = Depends(require_auth)) -> dict[str, Any]:
+    res = (
+        get_supabase_admin()
+        .table("user_contacts")
+        .select(
+            "*, matched_profile:profiles!user_contacts_matched_user_id_fkey("
+            "id, username, full_name, avatar_url, phone, bio)"
+        )
+        .eq("owner_id", user.id)
+        .order("contact_name")
+        .limit(500)
+        .execute()
+    )
+    return {"contacts": res.data or []}
+
+
+@contacts_router.post("/sync", status_code=201)
+async def sync_contacts(
+    body: SyncContactsRequest,
+    user: Any = Depends(require_auth),
+) -> dict[str, Any]:
+    client = get_supabase_admin()
+    rows: list[dict[str, Any]] = []
+
+    for item in body.contacts:
+        clean_name = sanitize_text(item.name)
+        clean_phone = re.sub(r"[^0-9+]", "", item.phone.strip())
+        clean_email = item.email.strip().lower()
+        matched_id: str | None = None
+
+        if clean_email:
+            prof = (
+                client.table("profiles")
+                .select("id")
+                .eq("email", clean_email)
+                .neq("id", user.id)
+                .maybe_single()
+                .execute()
+            )
+            if prof and prof.data:
+                matched_id = prof.data["id"]
+
+        if not matched_id and clean_phone:
+            prof = (
+                client.table("profiles")
+                .select("id")
+                .ilike("phone", f"%{clean_phone[-10:]}%")
+                .neq("id", user.id)
+                .limit(1)
+                .maybe_single()
+                .execute()
+            )
+            if prof and prof.data:
+                matched_id = prof.data["id"]
+
+        rows.append(
+            {
+                "owner_id": user.id,
+                "contact_name": clean_name,
+                "phone_number": clean_phone,
+                "email": clean_email,
+                "matched_user_id": matched_id,
+            }
+        )
+
+    if rows:
+        client.table("user_contacts").upsert(
+            rows, on_conflict="owner_id,contact_name,phone_number"
+        ).execute()
+
+    record_audit_log(
+        "contacts.synced",
+        "user_contacts",
+        actor_id=user.id,
+        metadata={"count": len(rows)},
+    )
+    return {"synced": len(rows)}
+
+
+@contacts_router.get("/search")
+async def search_contacts_and_users(
+    q: str = Query(default=""),
+    user: Any = Depends(require_auth),
+) -> dict[str, Any]:
+    term = q.strip()
+    if not term:
+        return {"contacts": [], "users": []}
+
+    client = get_supabase_admin()
+    contacts_res = (
+        client.table("user_contacts")
+        .select(
+            "*, matched_profile:profiles!user_contacts_matched_user_id_fkey("
+            "id, username, full_name, avatar_url, phone, bio)"
+        )
+        .eq("owner_id", user.id)
+        .or_(
+            f"contact_name.ilike.%{term}%,phone_number.ilike.%{term}%,email.ilike.%{term}%"
+        )
+        .limit(25)
+        .execute()
+    )
+    users_res = (
+        client.table("profiles")
+        .select("id, username, full_name, avatar_url, phone, bio")
+        .neq("id", user.id)
+        .or_(
+            f"username.ilike.%{term}%,full_name.ilike.%{term}%,phone.ilike.%{term}%"
+        )
+        .limit(20)
+        .execute()
+    )
+    return {
+        "contacts": contacts_res.data or [],
+        "users": users_res.data or [],
+    }
+
+
+@contacts_router.post("/{contact_id}/chat", status_code=201)
+async def start_chat_with_contact(
+    contact_id: str,
+    user: Any = Depends(require_auth),
+) -> dict[str, Any]:
+    client = get_supabase_admin()
+    contact_res = (
+        client.table("user_contacts")
+        .select("*")
+        .eq("id", contact_id)
+        .eq("owner_id", user.id)
+        .maybe_single()
+        .execute()
+    )
+    if not contact_res or not contact_res.data:
+        raise HTTPException(status_code=404, detail="Contact not found")
+
+    contact = contact_res.data
+    target_user_id = contact.get("matched_user_id")
+
+    if not target_user_id and contact.get("email"):
+        prof = (
+            client.table("profiles")
+            .select("id")
+            .eq("email", contact["email"])
+            .neq("id", user.id)
+            .maybe_single()
+            .execute()
+        )
+        if prof and prof.data:
+            target_user_id = prof.data["id"]
+
+    if not target_user_id and contact.get("phone_number"):
+        prof = (
+            client.table("profiles")
+            .select("id")
+            .ilike("phone", f"%{contact['phone_number'][-10:]}%")
+            .neq("id", user.id)
+            .limit(1)
+            .maybe_single()
+            .execute()
+        )
+        if prof and prof.data:
+            target_user_id = prof.data["id"]
+
+    if not target_user_id:
+        short_id = re.sub(r"[^a-z0-9]", "", contact_id.lower())[:10]
+        base_name = re.sub(r"[^a-z0-9_]", "", contact["contact_name"].lower())[:12]
+        username = f"{base_name}_{short_id}" if len(base_name) >= 2 else f"contact_{short_id}"
+        email = contact.get("email") or f"contact_{short_id}@chatsphere.local"
+        created_prof = (
+            client.table("profiles")
+            .insert(
+                {
+                    "username": username[:24],
+                    "full_name": contact["contact_name"],
+                    "email": email,
+                    "phone": contact.get("phone_number") or None,
+                }
+            )
+            .select("id")
+            .single()
+            .execute()
+        )
+        target_user_id = created_prof.data["id"]
+
+    if target_user_id != contact.get("matched_user_id"):
+        client.table("user_contacts").update({"matched_user_id": target_user_id}).eq(
+            "id", contact_id
+        ).execute()
+
+    conv = create_or_get_conversation(
+        creator_id=user.id,
+        conversation_type="direct",
+        member_ids=[target_user_id],
+    )
+    return {"conversation": conv}

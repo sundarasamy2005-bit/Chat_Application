@@ -46,16 +46,28 @@ def list_user_conversations(user_id: str) -> list[dict[str, Any]]:
     if not conv_ids:
         return []
 
-    convs_res = (
-        client.table("conversations")
-        .select(
-            "*, members:conversation_members(id, conversation_id, user_id, role, joined_at, "
-            "profile:profiles(id, username, full_name, avatar_url, bio))"
+    try:
+        convs_res = (
+            client.table("conversations")
+            .select(
+                "*, members:conversation_members(id, conversation_id, user_id, role, joined_at, "
+                "profile:profiles(id, username, full_name, avatar_url, bio, last_seen_at))"
+            )
+            .in_("id", conv_ids)
+            .order("created_at", desc=True)
+            .execute()
         )
-        .in_("id", conv_ids)
-        .order("created_at", desc=True)
-        .execute()
-    )
+    except Exception:
+        convs_res = (
+            client.table("conversations")
+            .select(
+                "*, members:conversation_members(id, conversation_id, user_id, role, joined_at, "
+                "profile:profiles(id, username, full_name, avatar_url, bio))"
+            )
+            .in_("id", conv_ids)
+            .order("created_at", desc=True)
+            .execute()
+        )
     conversations = convs_res.data or []
     for conv in conversations:
         last_res = (

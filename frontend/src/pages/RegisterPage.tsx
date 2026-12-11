@@ -14,7 +14,6 @@ import {
 import { useAuth } from '../context/AuthContext';
 import { Logo } from '../components/common/Logo';
 import { ThemeToggle } from '../components/common/ThemeToggle';
-import { EmeraldSphere3D } from '../components/three/EmeraldSphere3D';
 import { GoogleAuthButton } from '../components/common/GoogleAuthButton';
 import api from '../services/api';
 
@@ -109,9 +108,6 @@ export const RegisterPage: React.FC = () => {
           <p className="max-w-md text-base leading-relaxed text-charcoal-muted dark:text-slate-400">
             Create your verified identity with Google or email via Firebase Authentication.
           </p>
-          <div className="relative h-72 w-full max-w-md">
-            <EmeraldSphere3D className="h-full w-full" />
-          </div>
         </div>
 
         <div className="mx-auto w-full max-w-md">

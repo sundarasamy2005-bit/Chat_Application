@@ -4,7 +4,6 @@ import { Eye, EyeOff, Loader2, Lock, Mail, AlertCircle, ArrowRight } from 'lucid
 import { useAuth } from '../context/AuthContext';
 import { Logo } from '../components/common/Logo';
 import { ThemeToggle } from '../components/common/ThemeToggle';
-import { EmeraldSphere3D } from '../components/three/EmeraldSphere3D';
 import { GoogleAuthButton } from '../components/common/GoogleAuthButton';
 
 export const LoginPage: React.FC = () => {
@@ -71,9 +70,6 @@ export const LoginPage: React.FC = () => {
             Firebase-authenticated 1:1 &amp; group conversations, instant delivery receipts, secure
             file sharing, and multi-instance Socket.IO reliability.
           </p>
-          <div className="relative h-72 w-full max-w-md">
-            <EmeraldSphere3D className="h-full w-full" />
-          </div>
         </div>
 
         {/* Right Liquid-Glass Auth Card */}

@@ -1,5 +1,6 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
+  BookUser,
   LogOut,
   MessageSquarePlus,
   Search,
@@ -8,7 +9,8 @@ import {
   Wifi,
   WifiOff,
 } from 'lucide-react';
-import type { Conversation, Profile } from '../../types';
+import type { Conversation, Profile, UserContact } from '../../types';
+import api from '../../services/api';
 import { Logo } from '../common/Logo';
 import { ThemeToggle } from '../common/ThemeToggle';
 
@@ -20,8 +22,12 @@ interface LeftSidebarProps {
   onlineUsers: Set<string>;
   socketConnected: boolean;
   onSelectConversation: (id: string) => void;
+  onStartDirectChat: (targetUserId: string) => Promise<void>;
+  onStartContactChat: (contactId: string) => Promise<void>;
   onOpenNewChat: () => void;
+  onOpenSyncContacts: () => void;
   onOpenProfile: () => void;
+  onOpenSettings: () => void;
   onSignOut: () => void;
 }
 
@@ -33,12 +39,43 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
   onlineUsers,
   socketConnected,
   onSelectConversation,
+  onStartDirectChat,
+  onStartContactChat,
   onOpenNewChat,
+  onOpenSyncContacts,
   onOpenProfile,
+  onOpenSettings,
   onSignOut,
 }) => {
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState<'all' | 'direct' | 'group'>('all');
+  const [matchedContacts, setMatchedContacts] = useState<UserContact[]>([]);
+  const [matchedUsers, setMatchedUsers] = useState<Profile[]>([]);
+
+  useEffect(() => {
+    const q = search.trim();
+    if (q.length < 2) {
+      setMatchedContacts([]);
+      setMatchedUsers([]);
+      return;
+    }
+
+    const timer = window.setTimeout(async () => {
+      try {
+        const { data } = await api.get<{ contacts: UserContact[]; users: Profile[] }>(
+          '/contacts/search',
+          { params: { q } }
+        );
+        setMatchedContacts(data.contacts || []);
+        setMatchedUsers(data.users || []);
+      } catch {
+        setMatchedContacts([]);
+        setMatchedUsers([]);
+      }
+    }, 250);
+
+    return () => window.clearTimeout(timer);
+  }, [search]);
 
   const getConversationTitle = (conv: Conversation) => {
     if (conv.conversation_type === 'group') return conv.name || 'Untitled Group';
@@ -83,17 +120,26 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
 
       {/* Search & New Conversation */}
       <div className="space-y-3 p-3.5">
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1.5">
           <div className="relative flex-1">
             <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-charcoal-muted" />
             <input
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search conversations..."
+              placeholder="Search name, @user, or phone..."
               className="w-full rounded-xl border border-slate-200 bg-slate-50 py-2 pl-9 pr-3 text-sm text-charcoal outline-none transition focus:border-emerald-600 focus:bg-white dark:border-slate-700 dark:bg-slate-800 dark:text-white"
             />
           </div>
+          <button
+            type="button"
+            onClick={onOpenSyncContacts}
+            title="Sync Contacts"
+            aria-label="Sync Contacts"
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-slate-200 text-emerald-600 transition hover:bg-emerald-50 dark:border-slate-700 dark:text-emerald-400 dark:hover:bg-emerald-950/40"
+          >
+            <BookUser className="h-4 w-4" />
+          </button>
           <button
             type="button"
             onClick={onOpenNewChat}
@@ -124,11 +170,69 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
         </div>
       </div>
 
+      {/* Supabase Contact & People Search Results */}
+      {search.trim().length >= 2 && (matchedUsers.length > 0 || matchedContacts.length > 0) && (
+        <div className="border-b border-slate-200 px-2.5 pb-3 dark:border-slate-800">
+          <p className="mb-1.5 px-2 text-[11px] font-semibold uppercase tracking-wider text-emerald-600 dark:text-emerald-400">
+            People &amp; Contacts (Supabase)
+          </p>
+          <div className="max-h-44 space-y-1 overflow-y-auto">
+            {matchedUsers.map((u) => (
+              <button
+                key={`user-${u.id}`}
+                type="button"
+                onClick={async () => {
+                  await onStartDirectChat(u.id);
+                  setSearch('');
+                }}
+                className="flex w-full items-center justify-between rounded-xl px-2.5 py-2 text-left transition hover:bg-emerald-50 dark:hover:bg-emerald-950/40"
+              >
+                <div className="min-w-0">
+                  <p className="truncate text-xs font-semibold text-charcoal dark:text-white">
+                    {u.full_name || u.username}
+                  </p>
+                  <p className="truncate text-[11px] text-charcoal-muted dark:text-slate-400">
+                    @{u.username} {u.phone ? `• ${u.phone}` : ''}
+                  </p>
+                </div>
+                <span className="rounded-lg bg-emerald-600 px-2 py-0.5 text-[10px] font-semibold text-white">
+                  Chat
+                </span>
+              </button>
+            ))}
+
+            {matchedContacts.map((c) => (
+              <button
+                key={`contact-${c.id}`}
+                type="button"
+                onClick={async () => {
+                  await onStartContactChat(c.id);
+                  setSearch('');
+                }}
+                className="flex w-full items-center justify-between rounded-xl px-2.5 py-2 text-left transition hover:bg-emerald-50 dark:hover:bg-emerald-950/40"
+              >
+                <div className="min-w-0">
+                  <p className="truncate text-xs font-semibold text-charcoal dark:text-white">
+                    {c.contact_name}
+                  </p>
+                  <p className="truncate text-[11px] text-charcoal-muted dark:text-slate-400">
+                    {c.phone_number || c.email}
+                  </p>
+                </div>
+                <span className="rounded-lg bg-emerald-600 px-2 py-0.5 text-[10px] font-semibold text-white">
+                  Chat
+                </span>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
       {/* Conversation List */}
       <div className="custom-scrollbar flex-1 space-y-1 overflow-y-auto px-2.5 pb-3">
         {filtered.length === 0 ? (
           <div className="px-4 py-10 text-center text-xs text-charcoal-muted dark:text-slate-400">
-            No conversations found. Click <strong>+</strong> to start a chat.
+            No conversations found. Search a contact above or click <strong>+</strong> to start a chat.
           </div>
         ) : (
           filtered.map((conv) => {
@@ -213,9 +317,9 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
         <div className="flex items-center gap-1">
           <button
             type="button"
-            onClick={onOpenProfile}
-            title="Profile & Settings"
-            aria-label="Profile & Settings"
+            onClick={onOpenSettings}
+            title="Settings"
+            aria-label="Settings"
             className="rounded-lg p-2 text-charcoal-muted hover:bg-slate-100 hover:text-charcoal dark:hover:bg-slate-800 dark:hover:text-white"
           >
             <Settings className="h-4 w-4" />
