@@ -5,7 +5,6 @@ import {
   CheckCheck,
   Edit2,
   Forward,
-  MessageSquareCode,
   Mic,
   MoreVertical,
   Palette,
@@ -22,6 +21,7 @@ import {
 } from 'lucide-react';
 import EmojiPicker, { type EmojiClickData } from 'emoji-picker-react';
 import type { Conversation, Message } from '../../types';
+import { TypingDots } from '../common/TypingDots';
 
 const BLOCKED_EXTENSIONS = new Set([
   'exe',
@@ -115,9 +115,11 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
   if (!conversation) {
     return (
       <div className="relative flex flex-1 flex-col items-center justify-center overflow-hidden bg-slate-50/70 p-8 text-center dark:bg-slate-950">
-        <div className="mb-4 flex h-16 w-16 items-center justify-center rounded-3xl bg-gradient-to-br from-emerald-600 to-emerald-900 text-white shadow-lg shadow-emerald-600/20">
-          <MessageSquareCode className="h-8 w-8" />
-        </div>
+        <img
+          src="/logo.png"
+          alt="ChatSphere"
+          className="mb-4 h-16 w-16 rounded-2xl object-contain"
+        />
         <h2 className="text-2xl font-bold text-charcoal dark:text-white">
           Welcome to ChatSphere
         </h2>
@@ -603,6 +605,16 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
             </div>
           );
         })}
+        {typingUsers.length > 0 && (
+          <div className="flex items-center gap-2">
+            <div className="inline-flex items-center gap-2 rounded-2xl rounded-bl-sm border border-slate-200 bg-white px-3.5 py-2.5 shadow-sm dark:border-slate-800 dark:bg-slate-900">
+              <TypingDots size="sm" />
+              <span className="text-xs text-charcoal-muted dark:text-slate-400">
+                {typingUsers.join(', ')}
+              </span>
+            </div>
+          </div>
+        )}
         <div ref={bottomRef} />
       </div>
 
